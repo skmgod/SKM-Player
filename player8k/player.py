@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog
 import subs
 import ai_engine
 from ai_engine import AiEngine
+from thumbs import Thumbs
 
 FILTER = ("동영상 (*.mp4 *.mkv *.avi *.mov *.wmv *.webm *.ts *.m2ts *.mts *.flv *.m4v *.mpg *.mpeg *.3gp);;"
           "모든 파일 (*.*)")
@@ -157,6 +158,25 @@ class Backend(QObject):
         except OSError:
             pass
 
+    @Slot(str, result="QVariantList")
+    def listVideos(self, folder):
+        """폴더 바로보기: 그 폴더(하위 폴더 제외)의 영상 url 목록, 이름 순"""
+        try:
+            names = [n for n in os.listdir(folder) if n.lower().endswith(VIDEO_EXTS)]
+        except OSError:
+            return []
+        return to_urls(sorted((os.path.join(folder, n) for n in names), key=_natural))
+
+    @Slot(str, result=str)
+    def folderOf(self, url):
+        p = QUrl(url).toLocalFile()
+        return os.path.dirname(p) if p else ""
+
+    @Slot(str, result=str)
+    def pickVideoFolder(self, current):
+        d = QFileDialog.getExistingDirectory(None, "영상 폴더 선택", current if current and os.path.isdir(current) else "")
+        return os.path.normpath(d) if d else ""
+
     @Slot(str)
     def setCaptureDir(self, path):
         ai_engine.CAPTURE_DIR = os.path.normpath(path) if path else ""
@@ -237,6 +257,8 @@ def main():
     app.aboutToQuit.connect(ai.shutdown)
     engine.rootContext().setContextProperty("backend", backend)
     engine.rootContext().setContextProperty("ai", ai)
+    thumbs = Thumbs()
+    engine.rootContext().setContextProperty("thumbs", thumbs)
     engine.load(QUrl.fromLocalFile(os.path.join(base_dir(), "Main.qml")))
     if not engine.rootObjects():
         sys.exit(1)

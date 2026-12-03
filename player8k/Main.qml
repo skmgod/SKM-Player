@@ -45,6 +45,9 @@ Window {
     property bool aiShow: false         // AI 프레임이 실제로 화면에 나오는 중
 
     property bool ctxOpen: false        // 오른쪽 버튼 메뉴
+    property bool galleryOpen: false    // 폴더 바로보기
+    property string galleryDir: ""
+    property var galleryItems: []
     property real ctxX: 0
     property real ctxY: 0
     property bool helpOpen: false
@@ -96,6 +99,7 @@ Window {
         { id: "panelSmaller", label: "조작 패널 작게", key: "Ctrl+[" },
         { id: "panelOpaque", label: "조작 패널 더 진하게", key: "Alt+]" },
         { id: "panelClear", label: "조작 패널 더 투명하게", key: "Alt+[" },
+        { id: "gallery", label: "폴더 바로보기 열기/닫기", key: "G" },
         { id: "repeat", label: "반복 재생 바꾸기 (끔 → 전체 → 한 곡)", key: "Ctrl+R" },
         { id: "settings", label: "설정 열기", key: "F2" },
         { id: "help", label: "사용 설명서", key: "F1" }
@@ -482,6 +486,19 @@ Window {
         function onCaptureDone(msg) { win.osd(msg) }
     }
 
+    // ---- 폴더 바로보기 ----
+    function openGallery(dir) {
+        if (!dir) { var cur = player.source.toString(); dir = cur !== "" ? backend.folderOf(cur) : "" }
+        if (!dir) { galleryPick(); return }
+        galleryDir = dir
+        galleryItems = backend.listVideos(dir)
+        ctxOpen = false; subMenuOpen = false; qualityOpen = false
+        galleryOpen = true
+    }
+    function galleryPick() { Qt.callLater(function () { var d = backend.pickVideoFolder(galleryDir); if (d !== "") openGallery(d) }) }
+    function closeGallery() { galleryOpen = false; thumbs.clear() }
+    function galleryPlay(i) { var l = galleryItems; closeGallery(); playlist = l; playTo(i) }
+
     // ---- 오른쪽 버튼 메뉴 ----
     function openCtx(x, y) {
         subMenuOpen = false; qualityOpen = false
@@ -517,6 +534,7 @@ Window {
         { id: "open", label: "파일 열기…" },
         { id: "add", label: "재생목록에 파일 추가…" },
         { id: "reveal", label: "파일 위치 열기 (탐색기)" },
+        { id: "gallery", label: "폴더 바로보기" },
         { sep: true },
         { id: "playPause", label: "재생" },
         { id: "fullscreen", label: "전체화면" },
@@ -695,6 +713,7 @@ Window {
         case "panelSmaller": setCfg("uiScale", Math.max(70, cfgGet("uiScale") - 10)); osd("조작 패널 크기 " + cfgGet("uiScale") + "%"); break
         case "panelOpaque": setCfg("barAlpha", Math.min(100, cfgGet("barAlpha") + 10)); osd("조작 패널 투명도 " + cfgGet("barAlpha") + "%"); break
         case "panelClear": setCfg("barAlpha", Math.max(20, cfgGet("barAlpha") - 10)); osd("조작 패널 투명도 " + cfgGet("barAlpha") + "%"); break
+        case "gallery": if (galleryOpen) closeGallery(); else openGallery(); break
         case "repeat": cycleRepeat(); break
         case "settings": helpOpen = !(helpOpen && helpTab === 2); helpTab = 2; capId = ""; break
         case "help": helpOpen = !helpOpen; helpTab = 0; capId = ""; break
@@ -899,7 +918,11 @@ Window {
                 if (m.button === Qt.LeftButton && !moved) clickTimer.restart()
             }
             onDoubleClicked: { clickTimer.stop(); win.toggleFs() }
-            onWheel: function (w) { win.zoomBy(w.angleDelta.y > 0 ? 1.12 : 1 / 1.12, w.x, w.y) }
+            onWheel: function (w) {
+                if (w.modifiers & Qt.ControlModifier) win.zoomBy(w.angleDelta.y > 0 ? 1.12 : 1 / 1.12, w.x, w.y)
+                else if (w.angleDelta.y !== 0) win.setVolume(audio.volume + (w.angleDelta.y > 0 ? 0.05 : -0.05))
+                win.showChrome()
+            }
         }
         Timer { id: clickTimer; interval: 260; onTriggered: win.togglePlay() }
     }
@@ -980,7 +1003,7 @@ Window {
             Rectangle { width: 8; height: 8; radius: 4; color: win.cAccent; anchors.verticalCenter: parent.verticalCenter }
             Text { text: "Player 64X"; color: win.cInk; font.pixelSize: 13; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
             Text { visible: win.fileName !== ""; text: "·  " + win.fileName; color: win.cDim; font.pixelSize: 13; elide: Text.ElideMiddle
-                   width: Math.min(implicitWidth, win.width - 780); anchors.verticalCenter: parent.verticalCenter }
+                   width: Math.min(implicitWidth, win.width - 870); anchors.verticalCenter: parent.verticalCenter }
             Text { visible: win.playlist.length > 1; text: (win.plIdx + 1) + " / " + win.playlist.length; color: win.cAccent; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
         }
         Row {
@@ -988,6 +1011,7 @@ Window {
             spacing: 2
             Btn { label: "열기"; onClicked: win.openDialog() }
             Btn { label: "재생목록" + (win.playlist.length > 0 ? " " + win.playlist.length : ""); on: win.plOpen; onClicked: win.plOpen = !win.plOpen }
+            Btn { label: "폴더 보기"; on: win.galleryOpen; onClicked: { if (win.galleryOpen) win.closeGallery(); else win.openGallery() } }
             Btn { label: "설정"; on: win.helpOpen && win.helpTab === 2; onClicked: { win.helpOpen = !(win.helpOpen && win.helpTab === 2); win.helpTab = 2; win.capId = "" } }
             Btn { label: "도움말 · 단축키"; on: win.helpOpen && win.helpTab !== 2; onClicked: { win.helpOpen = !win.helpOpen; win.helpTab = 0; win.capId = "" } }
             Item { width: 8; height: 1 }
@@ -1407,7 +1431,7 @@ Window {
         "• 8K·HEVC·AV1 영상도 별도 코덱 설치 없이 재생합니다(GPU 하드웨어 디코딩 사용).<br>" +
         "• 탐색 막대를 클릭/드래그하면 그 위치로 이동하고, 막대 위에 마우스를 올리면 해당 시간이 보입니다.</p>" +
         "<h3>확대 · 이동 · 옆으로 보기</h3>" +
-        "<p>• <b>마우스 휠</b>: 커서 위치 기준으로 확대/축소 &nbsp;• <b>왼쪽 버튼 드래그</b>: 영상 이동 &nbsp;• <b>가운데 버튼</b>: 초기화<br>" +
+        "<p>• <b>마우스 휠</b>: 볼륨 조절 &nbsp;• <b>Ctrl + 휠</b>: 커서 위치 기준으로 확대/축소 &nbsp;• <b>왼쪽 버튼 드래그</b>: 영상 이동 &nbsp;• <b>가운데 버튼</b>: 초기화<br>" +
         "• <b>회전</b>: 90°씩 돌려 옆으로 보기 &nbsp;• <b>좌우반전</b> &nbsp;• <b>비율</b>: 16:9 · 21:9 · 32:9 · 4:3 · 꽉 채우기로 옆으로 늘리기<br>" +
         "• 아래쪽 <b>−  100%  +</b> 로도 확대/축소하고, 가운데 %를 누르면 초기화됩니다.</p>" +
         "<h3>슬로우 모션 · 속도</h3>" +
@@ -1426,6 +1450,9 @@ Window {
         "<h3>반복 재생 · 설정</h3>" +
         "<p>• 하단 <b>반복</b> 버튼(또는 <b>Ctrl+R</b>)을 누를 때마다 반복 끔 → 전체 반복 → 한 곡 반복으로 바뀝니다. 영상(재생목록)이 끝나면 처음부터 자동으로 다시 재생합니다.<br>" +
         "• 상단 <b>설정</b>(또는 <b>F2</b>)에서 이어보기, 열면 바로 재생, 건너뛰기 시간, 조작바 숨김 시간, 항상 위, 자막/캡처/화질 옵션을 바꿀 수 있고 자동 저장됩니다.</p>" +
+        "<h3>폴더 바로보기</h3>" +
+        "<p>• 상단 <b>폴더 보기</b>(또는 <b>G</b>, 오른쪽 버튼 메뉴)를 누르면 지금 영상이 있는 폴더의 영상들이 화면(썸네일)과 함께 바둑판처럼 보입니다. HEVC 영상도 보입니다.<br>" +
+        "• 칸을 누르면 그 폴더가 재생목록이 되고 그 영상부터 재생됩니다. <b>폴더 바꾸기</b>로 다른 폴더를 열 수 있고, <b>Esc</b> 로 닫습니다. 썸네일은 한 번 만들면 저장되어 다음부터 바로 보입니다.</p>" +
         "<h3>오른쪽 버튼 메뉴</h3>" +
         "<p>• 영상 위에서 <b>마우스 오른쪽 버튼</b>을 누르면 파일 열기, 재생목록에 추가, <b>파일 위치 열기(탐색기)</b>, 재생·전체화면·반복, 자막 열기, 캡처, 화질 개선, 설정을 바로 쓸 수 있는 메뉴가 나옵니다. 오른쪽에 단축키가 같이 표시됩니다.</p>" +
         "<h3>화면 비율 · 미리보기</h3>" +
@@ -1725,6 +1752,68 @@ Window {
     Edge { edges: Qt.RightEdge | Qt.TopEdge; width: 8; height: 8; anchors { right: parent.right; top: parent.top } cursorShape: Qt.SizeBDiagCursor }
     Edge { edges: Qt.LeftEdge | Qt.BottomEdge; width: 8; height: 8; anchors { left: parent.left; bottom: parent.bottom } cursorShape: Qt.SizeBDiagCursor }
 
+    // ================= 폴더 바로보기 =================
+    Rectangle {
+        id: gallery
+        visible: win.galleryOpen
+        anchors.fill: parent
+        z: 45
+        color: "#F207080C"
+        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: function (w) { w.accepted = true } }   // 뒤쪽 영상으로 클릭/휠이 새지 않게
+        Item {
+            id: galHead
+            anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 20; rightMargin: 12; topMargin: 52 }
+            height: 40
+            Text { id: galTitle; anchors.verticalCenter: parent.verticalCenter; text: "폴더 바로보기"; color: win.cInk; font.pixelSize: 16; font.weight: Font.DemiBold }
+            Text { anchors { left: galTitle.right; leftMargin: 14; right: galBtns.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                   elide: Text.ElideMiddle; color: win.cDim; font.pixelSize: 12
+                   text: win.galleryDir + "  ·  영상 " + win.galleryItems.length + "개" }
+            Row {
+                id: galBtns
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                spacing: 2
+                Btn { label: "폴더 바꾸기…"; onClicked: win.galleryPick() }
+                Btn { label: "✕"; onClicked: win.closeGallery() }
+            }
+        }
+        GridView {
+            id: galGrid
+            anchors { left: parent.left; right: parent.right; top: galHead.bottom; bottom: parent.bottom; leftMargin: 14; rightMargin: 8; topMargin: 6; bottomMargin: 14 }
+            clip: true
+            cellWidth: Math.floor(width / Math.max(1, Math.floor(width / 196)))
+            cellHeight: 178
+            cacheBuffer: 360
+            boundsBehavior: Flickable.StopAtBounds
+            model: win.galleryOpen ? win.galleryItems : []
+            Text { visible: win.galleryItems.length === 0; anchors.centerIn: parent; text: "이 폴더에는 영상이 없습니다"; color: win.cDim; font.pixelSize: 14 }
+            delegate: Item {
+                id: cell
+                width: galGrid.cellWidth; height: galGrid.cellHeight
+                property string th: ""
+                Component.onCompleted: th = thumbs.thumb(modelData)      // 화면에 보이는 칸만 만들어진다
+                Connections { target: thumbs; function onReady(v, t) { if (v === modelData) cell.th = t } }
+                Rectangle {
+                    anchors { fill: parent; margins: 6 }
+                    radius: 10
+                    color: gma.containsMouse ? "#1F2433" : "#141822"
+                    border.color: modelData === player.source.toString() ? win.cAccent : "transparent"
+                    Item {
+                        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 6 }
+                        height: 126
+                        Image { anchors.fill: parent; fillMode: Image.PreserveAspectFit; asynchronous: true
+                                source: (cell.th !== "" && cell.th !== "-") ? cell.th : "" }
+                        Text { anchors.centerIn: parent; visible: cell.th === "" || cell.th === "-"
+                               text: cell.th === "-" ? "미리보기 없음" : "불러오는 중…"; color: win.cDim; font.pixelSize: 12 }
+                    }
+                    Text { anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 8 }
+                           horizontalAlignment: Text.AlignHCenter; elide: Text.ElideMiddle
+                           text: win.nameOf(modelData); color: win.cInk; font.pixelSize: 12 }
+                    MouseArea { id: gma; anchors.fill: parent; hoverEnabled: true; onClicked: win.galleryPlay(index) }
+                }
+            }
+        }
+    }
+
     // ================= 오른쪽 버튼 메뉴 =================
     MouseArea {
         anchors.fill: parent
@@ -1790,6 +1879,7 @@ Window {
             // Esc: 열려 있는 창 → 전체화면 순서로 닫기
             if (e.key === Qt.Key_Escape) {
                 if (win.ctxOpen) win.ctxOpen = false
+                else if (win.galleryOpen) win.closeGallery()
                 else if (win.helpOpen) win.helpOpen = false
                 else if (win.qualityOpen) win.qualityOpen = false
                 else if (win.subMenuOpen) win.subMenuOpen = false

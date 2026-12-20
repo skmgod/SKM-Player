@@ -90,10 +90,10 @@ Window {
         { id: "abLoop", label: "구간 반복 (A → B → 해제)", key: "B" },
         { id: "next", label: "다음 영상", key: "N" },
         { id: "prev", label: "이전 영상", key: "P" },
-        { id: "playlist", label: "재생목록 열기/닫기", key: "T" },
+        { id: "playlist", label: "재생목록 열기/닫기", key: "L" },
         { id: "open", label: "파일 열기", key: "O" },
         { id: "subMenu", label: "자막 메뉴", key: "S" },
-        { id: "liveCaps", label: "실시간 자동 자막 켜기", key: "L" },
+        { id: "liveCaps", label: "실시간 자동 자막 켜기", key: "T" },
         { id: "subEarlier", label: "자막 0.5초 빠르게", key: "," },
         { id: "subLater", label: "자막 0.5초 늦게", key: "." },
         { id: "panelBigger", label: "조작 패널 크게", key: "Ctrl+]" },
@@ -250,7 +250,6 @@ Window {
     function setPlaylist(urls, start) {
         if (!urls || urls.length === 0) return
         playlist = urls
-        if (urls.length > 1) { plOpen = true; showChrome() }
         playTo(start || 0)
     }
     function dropVideos(urls) {
@@ -262,8 +261,6 @@ Window {
             if (first < 0) first = k
         }
         playlist = cur
-        plOpen = true
-        showChrome()
         playTo(first)
         osd(urls.length + "개를 재생목록에 넣었습니다")
     }

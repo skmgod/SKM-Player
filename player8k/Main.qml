@@ -4,7 +4,7 @@ import QtMultimedia
 Window {
     id: win
     width: 1280; height: 760
-    minimumWidth: 1060; minimumHeight: 520
+    minimumWidth: 480; minimumHeight: 520
     visible: true
     color: "#07080C"
     flags: Qt.Window | Qt.FramelessWindowHint | (cfgGet("onTop") ? Qt.WindowStaysOnTopHint : 0)
@@ -76,6 +76,7 @@ Window {
         { id: "zoomIn", label: "확대", key: "+" },
         { id: "zoomOut", label: "축소", key: "-" },
         { id: "zoomReset", label: "확대 · 이동 초기화", key: "0" },
+        { id: "zoomCenter", label: "확대 원래대로 · 가운데로", key: "5" },
         { id: "panLeft", label: "영상 왼쪽으로 밀기", key: "Ctrl+Left" },
         { id: "panRight", label: "영상 오른쪽으로 밀기", key: "Ctrl+Right" },
         { id: "panUp", label: "영상 위로 밀기", key: "Ctrl+Up" },
@@ -132,6 +133,7 @@ Window {
         { key: "uiScale", title: "조작 패널 크기", desc: "아래쪽 조작 패널 전체 크기 (70~110%)", type: "step", def: 100, min: 70, max: 110, step: 10, unit: "%" },
         { key: "barAlpha", title: "조작 패널 투명도", desc: "낮을수록 투명해서 영상이 비쳐 보임 (20~100%)", type: "step", def: 85, min: 20, max: 100, step: 5, unit: "%" },
         { key: "smallOnExit", title: "전체화면을 끝내면 작은 창으로", desc: "Esc 로 전체화면을 나올 때 작은 창(1100x620)으로. 끄면 이전 창 상태로", type: "toggle", def: true },
+        { key: "autoFit", title: "영상 비율에 맞춰 창 크기 맞추기", desc: "세로 영상은 좁게, 가로 영상은 넓게 열림 (창을 직접 넓히면 양옆은 검게)", type: "toggle", def: true },
         { key: "onTop", title: "항상 위에 표시", desc: "다른 창 위에 계속 띄워 둠", type: "toggle", def: false },
         { sec: "자막" },
         { key: "autoSubs", title: "자막 자동 불러오기", desc: "영상과 같은 이름의 자막 파일을 자동으로 사용", type: "toggle", def: true },
@@ -409,6 +411,8 @@ Window {
         loopA = -1; loopB = -1
         rotTimer.restart()
         previewPreload.restart()
+        fitPending = true
+        fitEndTimer.restart()
         player.source = u
         var s = decodeURIComponent(u.toString())
         fileName = s.substring(s.lastIndexOf("/") + 1)
@@ -438,6 +442,7 @@ Window {
         panX = cx - k * (cx - panX)
         panY = cy - k * (cy - panY)
         zoom = nz
+        if (nz <= 1) { panX = 0; panY = 0 }       // 원래 크기 이하로 줄이면 가운데로
     }
     function zoomBy(f, px, py) {
         if (px === undefined) { px = sw / 2; py = sh / 2 }
@@ -446,7 +451,7 @@ Window {
     }
     function resetZoom() { zoom = 1; panX = 0; panY = 0 }
     function resetView() { resetZoom(); rot = 0; flipped = false; aspectIdx = 0 }
-    function rotate() { rot = (rot + 90) % 360; osd("회전 " + rot + "°") }
+    function rotate() { rot = (rot + 90) % 360; osd("회전 " + rot + "°"); fitWindowToVideo() }
     function flip() { flipped = !flipped; osd(flipped ? "좌우반전" : "반전 해제") }
     function cycleAspect() { aspectIdx = (aspectIdx + 1) % aspects.length; osd("화면 비율 " + aspects[aspectIdx][0]) }
     function capture() {
@@ -580,19 +585,37 @@ Window {
     function setVolume(v) { audio.volume = Math.max(0, Math.min(1, v)); osd("볼륨 " + Math.round(audio.volume * 100)) }
     function toggleFs() {
         if (fs) {
-            if (cfgGet("smallOnExit")) { showNormal(); smallTimer.restart() }
-            else if (prevMax) showMaximized()
-            else showNormal()
+            if (prevMax && !cfgGet("smallOnExit")) showMaximized()
+            else { showNormal(); smallTimer.restart() }
         } else { prevMax = (visibility === Window.Maximized); showFullScreen() }
     }
     Timer {
         id: smallTimer
         interval: 80
         onTriggered: {
+            if (cfgGet("autoFit") && vw > 0 && vh > 0) { win.fitWindowToVideo(); return }  // 전체화면에서 나오면 영상 비율 크기로 되돌림
+            if (!cfgGet("smallOnExit")) return
             win.width = 1100; win.height = 620
             win.x = Math.max(0, Math.round((Screen.width - 1100) / 2))
             win.y = Math.max(0, Math.round((Screen.height - 620) / 2))
         }
+    }
+    // ---- 영상 비율에 맞춰 창 크기 맞추기 ----
+    property bool fitPending: false
+    onVwChanged: if (fitPending && vw > 0) fitTimer.restart()
+    onVhChanged: if (fitPending && vh > 0) fitTimer.restart()
+    Timer { id: fitTimer; interval: 400; onTriggered: win.fitWindowToVideo() }   // 회전 정보까지 반영된 뒤에 맞춤
+    Timer { id: fitEndTimer; interval: 2500; onTriggered: win.fitPending = false } // 회전 정보가 늦게 와도 이 안에서는 다시 맞춤
+    function fitWindowToVideo() {
+        if (!cfgGet("autoFit") || vw <= 0 || vh <= 0 || visibility !== Window.Windowed) return
+        var aw = Screen.width, ah = Screen.height - 48          // 지금 모니터 기준 (작업 표시줄 높이 제외)
+        var dw = rot % 180 !== 0 ? vh : vw, dh = rot % 180 !== 0 ? vw : vh   // 회전(R)까지 반영한 보이는 비율
+        var h = Math.round(ah * 0.85), w = Math.round(h * dw / dh)
+        if (w > aw * 0.9) { w = Math.round(aw * 0.9); h = Math.round(w * dh / dw) }
+        w = Math.max(minimumWidth, w); h = Math.max(minimumHeight, h)
+        width = w; height = h
+        x = Screen.virtualX + Math.round((aw - w) / 2)
+        y = Screen.virtualY + Math.round((ah - h) / 2)
     }
     function toggleMax() { if (visibility === Window.Maximized) showNormal(); else showMaximized() }
 
@@ -689,7 +712,7 @@ Window {
         case "aiCapture": aiCapture(); break
         case "zoomIn": zoomBy(1.25); break
         case "zoomOut": zoomBy(0.8); break
-        case "zoomReset": resetZoom(); osd("보기 초기화"); break
+        case "zoomReset": case "zoomCenter": resetZoom(); osd("보기 초기화 · 가운데"); break
         case "panLeft": panX += 80; break
         case "panRight": panX -= 80; break
         case "panUp": panY += 80; break
@@ -900,6 +923,11 @@ Window {
             onPressed: function (m) {
                 win.subMenuOpen = false
                 win.qualityOpen = false
+                if ((m.buttons & Qt.LeftButton) && (m.buttons & Qt.RightButton)) {   // 왼쪽+오른쪽 같이 누르면 창 옮기기
+                    win.ctxOpen = false; moved = true; clickTimer.stop()
+                    if (!win.fs) win.startSystemMove()
+                    return
+                }
                 if (m.button === Qt.RightButton) { win.openCtx(m.x, m.y); return }
                 win.ctxOpen = false
                 if (m.button === Qt.MiddleButton) { win.resetZoom(); win.osd("보기 초기화"); return }
@@ -1001,9 +1029,9 @@ Window {
             anchors { left: parent.left; verticalCenter: parent.verticalCenter; leftMargin: 18 }
             spacing: 10
             Rectangle { width: 8; height: 8; radius: 4; color: win.cAccent; anchors.verticalCenter: parent.verticalCenter }
-            Text { text: "Player 64X"; color: win.cInk; font.pixelSize: 13; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
-            Text { visible: win.fileName !== ""; text: "·  " + win.fileName; color: win.cDim; font.pixelSize: 13; elide: Text.ElideMiddle
-                   width: Math.min(implicitWidth, win.width - 870); anchors.verticalCenter: parent.verticalCenter }
+            Text { visible: win.width >= 900; text: "Player 64X"; color: win.cInk; font.pixelSize: 13; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+            Text { visible: win.fileName !== "" && win.width >= 1000; text: "·  " + win.fileName; color: win.cDim; font.pixelSize: 13; elide: Text.ElideMiddle
+                   width: Math.max(0, Math.min(implicitWidth, win.width - 870)); anchors.verticalCenter: parent.verticalCenter }
             Text { visible: win.playlist.length > 1; text: (win.plIdx + 1) + " / " + win.playlist.length; color: win.cAccent; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
         }
         Row {
@@ -1013,9 +1041,10 @@ Window {
             Btn { label: "재생목록" + (win.playlist.length > 0 ? " " + win.playlist.length : ""); on: win.plOpen; onClicked: win.plOpen = !win.plOpen }
             Btn { label: "폴더 보기"; on: win.galleryOpen; onClicked: { if (win.galleryOpen) win.closeGallery(); else win.openGallery() } }
             Btn { label: "설정"; on: win.helpOpen && win.helpTab === 2; onClicked: { win.helpOpen = !(win.helpOpen && win.helpTab === 2); win.helpTab = 2; win.capId = "" } }
-            Btn { label: "도움말 · 단축키"; on: win.helpOpen && win.helpTab !== 2; onClicked: { win.helpOpen = !win.helpOpen; win.helpTab = 0; win.capId = "" } }
+            Btn { visible: win.width >= 760; label: "도움말 · 단축키"; on: win.helpOpen && win.helpTab !== 2; onClicked: { win.helpOpen = !win.helpOpen; win.helpTab = 0; win.capId = "" } }
             Item { width: 8; height: 1 }
             Rectangle {
+                visible: win.width >= 900
                 height: 24; radius: 12; width: brand.implicitWidth + 24; anchors.verticalCenter: parent.verticalCenter
                 color: "#1F4DA3FF"; border.color: "#554DA3FF"
                 Text { id: brand; anchors.centerIn: parent; text: "개발자SKM"; color: win.cAccent; font.pixelSize: 12; font.weight: Font.DemiBold; font.letterSpacing: 0.5 }
@@ -1034,7 +1063,8 @@ Window {
     }
 
     // ================= 하단 패널 (한 줄 · 크기/투명도 조절) =================
-    readonly property real ui: cfgGet("uiScale") / 100
+    readonly property real ui: Math.min(cfgGet("uiScale") / 100, (width - 36) / 600)   // 좁은 창에서는 자동으로 줄임
+    readonly property bool barNarrow: bar.width < 940                                   // 한 줄에 다 안 들어가면 두 줄
     readonly property real barAlpha: cfgGet("barAlpha") / 100
 
     // 조작 패널이 화면에서 실제로 차지하는 영역(크기 조절 반영) — 메뉴들이 이 위에 붙는다
@@ -1052,7 +1082,7 @@ Window {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 14
         width: Math.min((parent.width - 36) / win.ui, 1100)
-        height: 70
+        height: win.barNarrow ? 106 : 70
         scale: win.ui
         transformOrigin: Item.Bottom
         radius: 14
@@ -1173,8 +1203,8 @@ Window {
         // ---- 가운데: 보기 도구(확대 / 옆으로 보기 / 캡처) ----
         Row {
             id: midRow
-            y: 28; height: 36
-            x: Math.max(leftRow.x + leftRow.width + 14, Math.min((bar.width - width) / 2, rightRow.x - 14 - width))
+            y: win.barNarrow ? 64 : 28; height: 36
+            x: win.barNarrow ? (bar.width - width) / 2 : Math.max(leftRow.x + leftRow.width + 14, Math.min((bar.width - width) / 2, rightRow.x - 14 - width))
             spacing: 1
             Btn { label: "회전"; anchors.verticalCenter: parent.verticalCenter; on: win.rot !== 0; onClicked: win.rotate() }
             Btn { label: "반전"; anchors.verticalCenter: parent.verticalCenter; on: win.flipped; onClicked: win.flip() }
@@ -1433,7 +1463,7 @@ Window {
         "<h3>확대 · 이동 · 옆으로 보기</h3>" +
         "<p>• <b>마우스 휠</b>: 볼륨 조절 &nbsp;• <b>Ctrl + 휠</b>: 커서 위치 기준으로 확대/축소 &nbsp;• <b>왼쪽 버튼 드래그</b>: 영상 이동 &nbsp;• <b>가운데 버튼</b>: 초기화<br>" +
         "• <b>회전</b>: 90°씩 돌려 옆으로 보기 &nbsp;• <b>좌우반전</b> &nbsp;• <b>비율</b>: 16:9 · 21:9 · 32:9 · 4:3 · 꽉 채우기로 옆으로 늘리기<br>" +
-        "• 아래쪽 <b>−  100%  +</b> 로도 확대/축소하고, 가운데 %를 누르면 초기화됩니다.</p>" +
+        "• 아래쪽 <b>−  100%  +</b> 로도 확대/축소하고, 가운데 %를 누르거나 <b>5</b>(또는 <b>0</b>) 키를 누르면 처음 크기·가운데로 돌아옵니다. 100% 이하로 줄이면 자동으로 가운데로 옵니다.</p>" +
         "<h3>슬로우 모션 · 속도</h3>" +
         "<p>• <b>슬로우</b> 버튼(또는 단축키)을 누를 때마다 0.5x → 0.25x → 0.1x → 보통 속도로 바뀝니다.<br>" +
         "• <b>속도</b> 버튼은 0.1x ~ 4x 사이를 순서대로 바꿉니다.</p>" +
@@ -1454,7 +1484,8 @@ Window {
         "<p>• 상단 <b>폴더 보기</b>(또는 <b>G</b>, 오른쪽 버튼 메뉴)를 누르면 지금 영상이 있는 폴더의 영상들이 화면(썸네일)과 함께 바둑판처럼 보입니다. HEVC 영상도 보입니다.<br>" +
         "• 칸을 누르면 그 폴더가 재생목록이 되고 그 영상부터 재생됩니다. <b>폴더 바꾸기</b>로 다른 폴더를 열 수 있고, <b>Esc</b> 로 닫습니다. 썸네일은 한 번 만들면 저장되어 다음부터 바로 보입니다.</p>" +
         "<h3>오른쪽 버튼 메뉴</h3>" +
-        "<p>• 영상 위에서 <b>마우스 오른쪽 버튼</b>을 누르면 파일 열기, 재생목록에 추가, <b>파일 위치 열기(탐색기)</b>, 재생·전체화면·반복, 자막 열기, 캡처, 화질 개선, 설정을 바로 쓸 수 있는 메뉴가 나옵니다. 오른쪽에 단축키가 같이 표시됩니다.</p>" +
+        "<p>• 영상 위에서 <b>마우스 오른쪽 버튼</b>을 누르면 파일 열기, 재생목록에 추가, <b>파일 위치 열기(탐색기)</b>, 재생·전체화면·반복, 자막 열기, 캡처, 화질 개선, 설정을 바로 쓸 수 있는 메뉴가 나옵니다. 오른쪽에 단축키가 같이 표시됩니다.<br>" +
+        "• 영상 위에서 <b>마우스 왼쪽과 오른쪽 버튼을 같이 누른 채 끌면</b> 창 전체가 움직입니다.</p>" +
         "<h3>화면 비율 · 미리보기</h3>" +
         "<p>• 영상을 열면 영상 안의 <b>회전 정보</b>(세로로 찍은 핸드폰 영상 등)를 읽어 원래 비율 그대로 자동으로 맞춰 보여줍니다.<br>" +
         "• 탐색 막대에 마우스를 올리면 그 시간의 <b>장면 미리보기</b>가 뜹니다. (설정에서 끌 수 있음)</p>" +

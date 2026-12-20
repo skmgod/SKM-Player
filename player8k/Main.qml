@@ -610,10 +610,12 @@ Window {
         var h = Math.round(ah * 0.85), w = Math.round(h * dw / dh)
         if (w > aw * 0.9) { w = Math.round(aw * 0.9); h = Math.round(w * dh / dw) }
         w = Math.max(minimumWidth, w); h = Math.max(minimumHeight, h)
+        var cx = x + width / 2, cy = y + height / 2   // 지금 창의 중심
         width = w; height = h
-        x = Screen.virtualX + Math.round((aw - w) / 2)
-        y = Screen.virtualY + Math.round((ah - h) / 2)
+        if (fitted) { x = Math.round(cx - w / 2); y = Math.round(cy - h / 2) }  // 이미 열려 있으면 제자리(중심 유지)
+        else { x = Screen.virtualX + Math.round((aw - w) / 2); y = Screen.virtualY + Math.round((ah - h) / 2); fitted = true }
     }
+    property bool fitted: false
     function toggleMax() { if (visibility === Window.Maximized) showNormal(); else showMaximized() }
 
     // ================= 단축키 엔진 =================
